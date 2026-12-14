@@ -3,8 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Laptop,
   Smartphone,
-  FileSignature,
   AlertTriangle,
+  UserX,
+  WifiOff,
+  ShieldAlert,
+  MapPinOff,
+  ChevronRight,
   CalendarClock,
   CheckCircle2,
 } from "lucide-react";
@@ -29,6 +33,9 @@ import { StatCard } from "@/components/stat-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import { assetStatusLabel, assetTypeLabel, formatDate } from "@/lib/format";
+import { dashboardSummaryOptions } from "@/lib/dashboard";
+import { mergeLocations } from "@/lib/asset-alerts";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/painel")({
   head: () => ({
@@ -57,121 +64,87 @@ function ChartFallback() {
   return <Skeleton className="h-52 w-full" />;
 }
 
-function Painel() {
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["painel"],
-    queryFn: async () => {
-      const CHUNK = 1000;
-      async function fetchAll<T>(
-        run: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
-      ) {
-        const all: T[] = [];
-        for (let from = 0; ; from += CHUNK) {
-          const { data, error } = await run(from, from + CHUNK - 1);
-          if (error) throw error;
-          const rows = data ?? [];
-          all.push(...rows);
-          if (rows.length < CHUNK) break;
-        }
-        return all;
-      }
+const alertTiles = [
+  {
+    key: "inactive_holder",
+    label: "Com colaborador inativo",
+    hint: "Equipamento ainda não devolvido",
+    icon: UserX,
+    search: { titular: "inativo" },
+  },
+  {
+    key: "stale_checkin",
+    label: "Sem check-in há +30 dias",
+    hint: "Em uso, sem sinal recente",
+    icon: WifiOff,
+    search: { situacao: "em_uso", checkin: "30" },
+  },
+  {
+    key: "no_bitdefender",
+    label: "Sem Bitdefender",
+    hint: "Em uso, sem proteção detectada",
+    icon: ShieldAlert,
+    search: { situacao: "em_uso", protecao: "sem" },
+  },
+  {
+    key: "no_location",
+    label: "Sem localidade",
+    hint: "Em uso, sem localidade vista",
+    icon: MapPinOff,
+    search: { situacao: "em_uso", local: "sem" },
+  },
+] as const;
 
-      const [assets, employees, timeline, assignments, signed, active] = await Promise.all([
-        fetchAll((from, to) =>
-          supabase
-            .from("assets")
-            .select(
-              "id,status,asset_type,lease_end,serial_number,brand,model,location,last_seen_location",
-            )
-            .is("archived_at", null)
-            .order("id")
-            .range(from, to),
-        ),
-        fetchAll((from, to) =>
-          supabase
-            .from("employees")
-            .select("id,status")
-            .is("archived_at", null)
-            .order("id")
-            .range(from, to),
-        ),
-        fetchAll((from, to) =>
-          supabase.from("assignments").select("id,assigned_at").order("id").range(from, to),
-        ),
-        supabase
-          .from("assignments")
-          .select(
-            "id,assigned_at,status,employee:employees(full_name),asset:assets(serial_number,brand,model)",
-          )
-          .eq("status", "ativo")
-          .order("assigned_at", { ascending: false })
-          .limit(8),
-        supabase
-          .from("agreements")
-          .select("id", { count: "exact", head: true })
-          .eq("status", "assinado"),
-        supabase
-          .from("assignments")
-          .select("id", { count: "exact", head: true })
-          .eq("status", "ativo"),
-      ]);
-      for (const result of [assignments, signed, active]) {
-        if (result.error) throw result.error;
-      }
-      return {
-        assets,
-        employees,
-        timeline,
-        assignments: assignments.data ?? [],
-        signedCount: signed.count ?? 0,
-        activeCount: active.count ?? 0,
-      };
+function Painel() {
+  const { data, isLoading, isError, refetch } = useQuery(dashboardSummaryOptions);
+  const recent = useQuery({
+    queryKey: ["painel", "recent-assignments"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("assignments")
+        .select(
+          "id,assigned_at,status,employee:employees(full_name),asset:assets(serial_number,brand,model)",
+        )
+        .eq("status", "ativo")
+        .order("assigned_at", { ascending: false })
+        .limit(8);
+      if (error) throw error;
+      return data;
+    },
+  });
+  const hasLeases = (data?.alerts.lease_60 ?? 0) > 0;
+  const leases = useQuery({
+    queryKey: ["painel", "leases-60"],
+    enabled: hasLeases,
+    queryFn: async () => {
+      const today = new Date();
+      const limit = new Date(today.getTime() + 60 * 24 * 60 * 60 * 1000);
+      const { data, error } = await supabase
+        .from("assets")
+        .select("id,asset_type,lease_end,serial_number,brand,model")
+        .is("archived_at", null)
+        .gte("lease_end", today.toISOString().slice(0, 10))
+        .lt("lease_end", limit.toISOString().slice(0, 10))
+        .order("lease_end")
+        .limit(60);
+      if (error) throw error;
+      return data;
     },
   });
 
-  const assets = data?.assets ?? [];
-  const count = (status: string) => assets.filter((a) => a.status === status).length;
-  const signedCount = data?.signedCount ?? 0;
-
-  const locations = Array.from(
-    assets.reduce((grouped, asset) => {
-      const location = asset.last_seen_location?.trim() || asset.location?.trim();
-      if (!location) return grouped;
-      const key = location
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLocaleLowerCase("pt-BR");
-      const current = grouped.get(key);
-      grouped.set(key, {
-        location: current?.location ?? location,
-        total: (current?.total ?? 0) + 1,
-      });
-      return grouped;
-    }, new Map<string, { location: string; total: number }>()),
-  )
-    .map(([, location]) => location)
-    .sort((a, b) => b.total - a.total || a.location.localeCompare(b.location, "pt-BR"));
-  const withoutLocation = assets.filter(
-    (asset) => !asset.last_seen_location?.trim() && !asset.location?.trim(),
-  ).length;
-
-  const soon = assets
-    .filter((a) => {
-      if (!a.lease_end) return false;
-      const diff = new Date(a.lease_end).getTime() - Date.now();
-      return diff > 0 && diff < 1000 * 60 * 60 * 24 * 60;
-    })
-    .sort((a, b) => String(a.lease_end).localeCompare(String(b.lease_end)));
+  const count = (status: string) => data?.by_status[status] ?? 0;
+  const locations = mergeLocations(data?.locations ?? []);
+  const withoutLocation = data?.without_location ?? 0;
+  const soon = hasLeases ? (leases.data ?? []) : [];
+  const alerts = data?.alerts;
+  const leaseAlerts = alerts ? alerts.lease_90 + alerts.lease_expired : 0;
 
   const statusData = Object.keys(assetStatusLabel)
     .map((s) => ({ key: s, name: assetStatusLabel[s]!, value: count(s) }))
     .filter((d) => d.value > 0);
 
   const typeData = Object.keys(assetTypeLabel)
-    .map((t) => ({
-      name: assetTypeLabel[t]!,
-      total: assets.filter((a) => a.asset_type === t).length,
-    }))
+    .map((t) => ({ name: assetTypeLabel[t]!, total: data?.by_type[t] ?? 0 }))
     .filter((d) => d.total > 0);
 
   const months = Array.from({ length: 6 }).map((_, i) => {
@@ -182,15 +155,9 @@ function Painel() {
     return {
       key,
       name: d.toLocaleDateString("pt-BR", { month: "short" }).replace(".", ""),
-      total: 0,
+      total: data?.by_month[key] ?? 0,
     };
   });
-  for (const row of data?.timeline ?? []) {
-    if (!row.assigned_at) continue;
-    const key = String(row.assigned_at).slice(0, 7);
-    const m = months.find((x) => x.key === key);
-    if (m) m.total += 1;
-  }
 
   if (isError) return <QueryError retry={refetch} />;
 
@@ -199,17 +166,17 @@ function Painel() {
       <PageHeader
         breadcrumb="Painel"
         title="Painel"
-        description="Resumo do inventário, vínculos ativos e termos que aguardam assinatura."
+        description="Resumo do inventário, vínculos ativos e pontos que precisam de atenção."
       />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Total de equipamentos"
           to="/ativos"
-          value={assets.length}
+          value={data?.total ?? 0}
           icon={Laptop}
           loading={isLoading}
-          hint={`${data?.employees.length ?? 0} colaboradores cadastrados`}
+          hint={`${data?.employees ?? 0} colaboradores cadastrados`}
         />
         <StatCard
           label="Em uso"
@@ -219,7 +186,11 @@ function Painel() {
           icon={Smartphone}
           tone="success"
           loading={isLoading}
-          hint={`${signedCount} termos assinados`}
+          hint={
+            (data?.agreements ?? 0) > 0
+              ? `${data?.signed ?? 0} termos assinados`
+              : `${data?.active ?? 0} vínculos ativos`
+          }
         />
         <StatCard
           label="Disponíveis"
@@ -239,9 +210,76 @@ function Painel() {
           icon={AlertTriangle}
           tone="warning"
           loading={isLoading}
-          hint={`${soon.length} locações vencendo`}
+          hint={
+            (data?.contracts ?? 0) > 0
+              ? `${alerts?.lease_60 ?? 0} locações vencendo em 60 dias`
+              : "Fora de uso para reparo"
+          }
         />
       </div>
+
+      <Card className="mt-5">
+        <CardHeader className="pb-3">
+          <CardTitle>Precisa de atenção</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {alertTiles.map((tile) => {
+              const value = alerts?.[tile.key] ?? 0;
+              return (
+                <Link
+                  key={tile.key}
+                  to="/ativos"
+                  search={tile.search as never}
+                  className={cn(
+                    "group flex items-center gap-3 rounded-lg border p-3 transition-colors hover:border-primary/40 hover:bg-muted/30",
+                    value > 0 && "border-destructive/25 bg-destructive/[0.04]",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex size-9 shrink-0 items-center justify-center rounded-md border bg-card",
+                      value > 0 ? "text-destructive" : "text-muted-foreground",
+                    )}
+                  >
+                    <tile.icon className="size-4" />
+                  </span>
+                  {isLoading ? (
+                    <Skeleton className="h-7 w-10" />
+                  ) : (
+                    <span className="num font-display text-2xl font-semibold leading-none">
+                      {value.toLocaleString("pt-BR")}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-medium leading-tight">
+                      {tile.label}
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-tight text-muted-foreground">
+                      {value > 0 ? tile.hint : "Tudo certo por aqui"}
+                    </span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                </Link>
+              );
+            })}
+          </div>
+          {leaseAlerts > 0 && alerts && (
+            <Link
+              to="/contratos"
+              className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-warning/40 bg-warning/10 p-3 text-[13px] transition-colors hover:bg-warning/20"
+            >
+              <CalendarClock className="size-4 shrink-0" />
+              <span className="font-medium">Locações</span>
+              <span>{alerts.lease_expired} vencidas</span>
+              <span>{alerts.lease_30} vencem em 30 dias</span>
+              <span>{alerts.lease_60} em 60 dias</span>
+              <span>{alerts.lease_90} em 90 dias</span>
+              <ChevronRight className="ml-auto size-4 text-muted-foreground" />
+            </Link>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="mt-5 grid gap-3 lg:grid-cols-3">
         <Card>
@@ -326,7 +364,7 @@ function Painel() {
             <CardTitle>
               Últimos vínculos
               <span className="ml-2 text-sm font-normal text-muted-foreground">
-                {data?.activeCount ?? 0} ativos
+                {data?.active ?? 0} ativos
               </span>
             </CardTitle>
             <Link to="/vinculos" className="text-xs text-primary hover:underline">
@@ -334,10 +372,10 @@ function Painel() {
             </Link>
           </CardHeader>
           <CardContent className="space-y-2">
-            {(data?.assignments ?? []).length === 0 && (
+            {(recent.data ?? []).length === 0 && (
               <p className="text-sm text-muted-foreground">Nenhum vínculo ativo.</p>
             )}
-            {(data?.assignments ?? []).map((a) => {
+            {(recent.data ?? []).map((a) => {
               const asset = a.asset as {
                 serial_number?: string;
                 brand?: string;
@@ -365,58 +403,52 @@ function Painel() {
           </CardContent>
         </Card>
 
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <CalendarClock className="size-4 text-primary" /> Locações vencendo em 60 dias
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {soon.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nenhuma locação vencendo no período.</p>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {soon.map((a) => {
-                  const days = Math.max(
-                    0,
-                    Math.ceil(
-                      (new Date(a.lease_end!).getTime() - Date.now()) / (1000 * 60 * 60 * 24),
-                    ),
-                  );
-                  const pct = Math.min(100, Math.max(4, ((60 - days) / 60) * 100));
-                  return (
-                    <div
-                      key={a.id}
-                      className="rounded-lg border p-3 transition-colors hover:bg-muted/30"
-                    >
-                      <p className="truncate text-sm font-medium">
-                        {`${a.brand ?? ""} ${a.model ?? ""}`.trim() || a.serial_number}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {assetTypeLabel[a.asset_type]} · {a.serial_number}
-                      </p>
-                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-warning transition-all duration-700"
-                          style={{ width: `${pct}%` }}
-                        />
+        {soon.length > 0 && (
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <CalendarClock className="size-4 text-primary" /> Locações vencendo em 60 dias
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {soon.map((a) => {
+                    const days = Math.max(
+                      0,
+                      Math.ceil(
+                        (new Date(a.lease_end!).getTime() - Date.now()) / (1000 * 60 * 60 * 24),
+                      ),
+                    );
+                    const pct = Math.min(100, Math.max(4, ((60 - days) / 60) * 100));
+                    return (
+                      <div
+                        key={a.id}
+                        className="rounded-lg border p-3 transition-colors hover:bg-muted/30"
+                      >
+                        <p className="truncate text-sm font-medium">
+                          {`${a.brand ?? ""} ${a.model ?? ""}`.trim() || a.serial_number}
+                        </p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {assetTypeLabel[a.asset_type]} · {a.serial_number}
+                        </p>
+                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-warning transition-all duration-700"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <p className="mt-1.5 text-xs text-muted-foreground">
+                          Vence em {days} dia{days === 1 ? "" : "s"} · {formatDate(a.lease_end)}
+                        </p>
                       </div>
-                      <p className="mt-1.5 text-xs text-muted-foreground">
-                        Vence em {days} dia{days === 1 ? "" : "s"} · {formatDate(a.lease_end)}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="mt-5 flex items-center gap-2 rounded-lg border bg-card p-4 text-[13px] text-muted-foreground">
-        <FileSignature className="size-4 shrink-0 text-primary" />
-        Ao vincular um ativo a um colaborador, o termo de uso é gerado automaticamente e fica
-        disponível em Termos para envio de assinatura.
+                    );
+                  })}
+                </div>
+              }
+            </CardContent>
+          </Card>
+        )}
       </div>
     </div>
   );

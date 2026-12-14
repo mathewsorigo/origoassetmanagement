@@ -1,12 +1,13 @@
 import { parseMoney, validatePeriod } from "@/lib/validation";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Plus,
   Search,
   X,
   PackageSearch,
+  SlidersHorizontal,
   Download,
   QrCode,
   Tags,
@@ -88,6 +89,14 @@ import { logAudit } from "@/lib/audit";
 import { exportToExcel } from "@/lib/excel";
 import { BitdefenderStatus } from "@/components/bitdefender-status";
 import { Switch } from "@/components/ui/switch";
+import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  checkinFilterLabel,
+  checkinFilterQuery,
+  checkinState,
+  mergeLocations,
+} from "@/lib/asset-alerts";
+import { dashboardSummaryOptions } from "@/lib/dashboard";
 
 export const Route = createFileRoute("/_authenticated/ativos/")({
   head: () => ({
@@ -103,8 +112,28 @@ export const Route = createFileRoute("/_authenticated/ativos/")({
   }),
   validateSearch: (
     search: Record<string, unknown>,
-  ): { situacao?: string | undefined; busca?: string | undefined } => ({
+  ): {
+    situacao?: string | undefined;
+    busca?: string | undefined;
+    protecao?: "com" | "sem" | undefined;
+    checkin?: string | undefined;
+    local?: string | undefined;
+    fornecedor?: string | undefined;
+    titular?: "inativo" | undefined;
+  } => ({
     busca: typeof search["busca"] === "string" ? search["busca"] : undefined,
+    protecao:
+      search["protecao"] === "com" || search["protecao"] === "sem" ? search["protecao"] : undefined,
+    // "?checkin=30" is parsed as a number by the router, so compare as text.
+    checkin: Object.hasOwn(checkinFilterLabel, String(search["checkin"] ?? ""))
+      ? String(search["checkin"])
+      : undefined,
+    local: typeof search["local"] === "string" && search["local"] ? search["local"] : undefined,
+    fornecedor:
+      typeof search["fornecedor"] === "string" && search["fornecedor"]
+        ? search["fornecedor"]
+        : undefined,
+    titular: search["titular"] === "inativo" ? "inativo" : undefined,
     situacao:
       typeof search["situacao"] === "string" && Object.hasOwn(assetStatusLabel, search["situacao"])
         ? search["situacao"]
@@ -133,12 +162,48 @@ const emptyForm = {
   notes: "",
 };
 
+function CheckinCell({ value, inUse }: { value: string | null; inUse: boolean }) {
+  const state = checkinState(value);
+  if (state === "nunca")
+    return (
+      <span className={inUse ? "font-medium text-destructive" : "text-muted-foreground"}>
+        {inUse ? "Nunca" : "—"}
+      </span>
+    );
+  return (
+    <span
+      title={
+        state === "ok" ? undefined : state === "critico" ? "Mais de 90 dias" : "Mais de 30 dias"
+      }
+      className={cn(
+        state === "ok" && "text-muted-foreground",
+        state === "atrasado" && "rounded bg-warning/25 px-1.5 py-0.5 font-medium text-foreground",
+        state === "critico" && "font-medium text-destructive",
+      )}
+    >
+      {formatDate(value)}
+    </span>
+  );
+}
+
 function Ativos() {
   const queryClient = useQueryClient();
   const { user } = useSession();
   const { data: roles } = useRoles(user);
   const canEdit = isOperator(roles);
-  const { situacao, busca } = Route.useSearch();
+  const { situacao, busca, protecao, checkin, local, fornecedor, titular } = Route.useSearch();
+  const isMobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [protFilter, setProtFilter] = useState<string>(protecao ?? "todos");
+  useEffect(() => setProtFilter(protecao ?? "todos"), [protecao]);
+  const [checkinFilter, setCheckinFilter] = useState(checkin ?? "todos");
+  useEffect(() => setCheckinFilter(checkin ?? "todos"), [checkin]);
+  const [localFilter, setLocalFilter] = useState(local ?? "todos");
+  useEffect(() => setLocalFilter(local ?? "todos"), [local]);
+  const [supplierFilter, setSupplierFilter] = useState(fornecedor ?? "todos");
+  useEffect(() => setSupplierFilter(fornecedor ?? "todos"), [fornecedor]);
+  const [holderFilter, setHolderFilter] = useState<string>(titular ?? "todos");
+  useEffect(() => setHolderFilter(titular ?? "todos"), [titular]);
   const [term, setTerm] = useState(busca ?? "");
   useEffect(() => setTerm(busca ?? ""), [busca]);
 
@@ -178,13 +243,64 @@ function Ativos() {
     tipo: typeFilter,
     situacao: statusFilter,
     etiqueta: tagFilter,
+    protecao: protFilter,
+    checkin: checkinFilter,
+    local: localFilter,
+    fornecedor: supplierFilter,
+    titular: holderFilter,
   };
+  const extraFilterCount =
+    [
+      typeFilter,
+      statusFilter,
+      protFilter,
+      checkinFilter,
+      localFilter,
+      supplierFilter,
+      holderFilter,
+    ].filter((v) => v !== "todos").length + (tagFilter !== "todas" ? 1 : 0);
+
+  const summary = useQuery(dashboardSummaryOptions);
+  const locationOptions = useMemo(
+    () => mergeLocations(summary.data?.locations ?? []),
+    [summary.data],
+  );
+  const vendors = useQuery({
+    queryKey: ["vendors", "names"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("vendors").select("name").order("name");
+      if (error) throw error;
+      return data.map((v) => v.name);
+    },
+  });
+  const supplierOptions = useMemo(() => {
+    const names = new Set(vendors.data ?? []);
+    if (supplierFilter !== "todos") names.add(supplierFilter);
+    return [...names].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [vendors.data, supplierFilter]);
+
+  const conditions = useMemo(() => {
+    const checkinQuery = checkinFilterQuery(checkinFilter);
+    const where = [...checkinQuery.where];
+    if (localFilter === "sem") where.push(["effective_location", "is", "null"]);
+    else if (localFilter !== "todos") where.push(["effective_location", "ilike", localFilter]);
+    if (holderFilter === "inativo") where.push(["holder_status", "neq", "ativo"]);
+    return { where, or: checkinQuery.or };
+  }, [checkinFilter, localFilter, holderFilter]);
 
   function applyView(filters: Record<string, string>) {
     setTerm(filters["term"] ?? "");
     setTypeFilter(filters["tipo"] ?? "todos");
     setStatusFilter(filters["situacao"] ?? "todos");
     setTagFilter(filters["etiqueta"] ?? "todas");
+    setProtFilter(filters["protecao"] ?? "todos");
+    setCheckinFilter(filters["checkin"] ?? "todos");
+    setLocalFilter(filters["local"] ?? "todos");
+    setSupplierFilter(filters["fornecedor"] ?? "todos");
+    setHolderFilter(filters["titular"] ?? "todos");
+  }
+  function clearFilters() {
+    applyView({ term });
   }
 
   const { data: tagList } = useTags();
@@ -199,7 +315,11 @@ function Ativos() {
       status: statusFilter === "todos" ? "" : statusFilter,
       asset_type: typeFilter === "todos" ? "" : typeFilter,
       tag_ids: tagFilter === "todas" ? "" : tagFilter,
+      bitdefender_installed: protFilter === "com" ? "true" : protFilter === "sem" ? "false" : "",
+      supplier: supplierFilter === "todos" ? "" : supplierFilter,
     },
+    where: conditions.where,
+    ...(conditions.or ? { or: conditions.or } : {}),
     defaultSort: "equipamento",
     columns: {
       equipamento: "model",
@@ -416,8 +536,28 @@ function Ativos() {
               onChange={(e) => setTerm(e.target.value)}
             />
           </div>
+          <Button
+            variant="outline"
+            className="md:hidden"
+            onClick={() => setFiltersOpen((v) => !v)}
+            aria-expanded={filtersOpen}
+          >
+            <SlidersHorizontal className="mr-2 size-4" /> Filtros
+            {extraFilterCount > 0 && (
+              <span className="ml-2 rounded-full bg-primary px-1.5 text-[11px] text-primary-foreground">
+                {extraFilterCount}
+              </span>
+            )}
+          </Button>
+        </div>
+        <div
+          className={cn(
+            "mt-3 grid-cols-2 gap-2 md:grid md:grid-cols-4 md:gap-3 [&_button[role=combobox]]:w-full",
+            filtersOpen ? "grid" : "hidden",
+          )}
+        >
           <Select value={typeFilter} onValueChange={setTypeFilter}>
-            <SelectTrigger className="w-40">
+            <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -430,7 +570,7 @@ function Ativos() {
             </SelectContent>
           </Select>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-44">
+            <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -443,7 +583,7 @@ function Ativos() {
             </SelectContent>
           </Select>
           <Select value={tagFilter} onValueChange={setTagFilter}>
-            <SelectTrigger className="w-44">
+            <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -451,6 +591,56 @@ function Ativos() {
               {(tagList ?? []).map((tag) => (
                 <SelectItem key={tag.id} value={tag.id}>
                   {tag.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={protFilter} onValueChange={setProtFilter}>
+            <SelectTrigger aria-label="Filtrar por Bitdefender">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todos">Bitdefender: todos</SelectItem>
+              <SelectItem value="com">Com Bitdefender</SelectItem>
+              <SelectItem value="sem">Sem Bitdefender</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={checkinFilter} onValueChange={setCheckinFilter}>
+            <SelectTrigger aria-label="Filtrar por último check-in">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todos">Check-in: todos</SelectItem>
+              {Object.entries(checkinFilterLabel).map(([v, l]) => (
+                <SelectItem key={v} value={v}>
+                  {l}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={localFilter} onValueChange={setLocalFilter}>
+            <SelectTrigger aria-label="Filtrar por localidade">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todos">Todas as localidades</SelectItem>
+              <SelectItem value="sem">Sem localidade</SelectItem>
+              {locationOptions.map((l) => (
+                <SelectItem key={l.location} value={l.location}>
+                  {l.location} ({l.total})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={supplierFilter} onValueChange={setSupplierFilter}>
+            <SelectTrigger aria-label="Filtrar por fornecedor">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todos">Todos os fornecedores</SelectItem>
+              {supplierOptions.map((name) => (
+                <SelectItem key={name} value={name}>
+                  {name}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -477,6 +667,52 @@ function Ativos() {
               {assetStatusLabel[statusFilter]} <X className="size-3" />
             </button>
           )}
+          {protFilter !== "todos" && (
+            <button
+              className="inline-flex items-center gap-1 rounded-full border bg-primary/10 px-2.5 py-0.5 text-xs text-primary transition-colors hover:bg-primary/20"
+              onClick={() => setProtFilter("todos")}
+            >
+              {protFilter === "com" ? "Com Bitdefender" : "Sem Bitdefender"}{" "}
+              <X className="size-3" />
+            </button>
+          )}
+          {checkinFilter !== "todos" && (
+            <button
+              className="inline-flex items-center gap-1 rounded-full border bg-primary/10 px-2.5 py-0.5 text-xs text-primary transition-colors hover:bg-primary/20"
+              onClick={() => setCheckinFilter("todos")}
+            >
+              {checkinFilterLabel[checkinFilter]} <X className="size-3" />
+            </button>
+          )}
+          {localFilter !== "todos" && (
+            <button
+              className="inline-flex items-center gap-1 rounded-full border bg-primary/10 px-2.5 py-0.5 text-xs text-primary transition-colors hover:bg-primary/20"
+              onClick={() => setLocalFilter("todos")}
+            >
+              {localFilter === "sem" ? "Sem localidade" : localFilter} <X className="size-3" />
+            </button>
+          )}
+          {supplierFilter !== "todos" && (
+            <button
+              className="inline-flex items-center gap-1 rounded-full border bg-primary/10 px-2.5 py-0.5 text-xs text-primary transition-colors hover:bg-primary/20"
+              onClick={() => setSupplierFilter("todos")}
+            >
+              {supplierFilter} <X className="size-3" />
+            </button>
+          )}
+          {holderFilter !== "todos" && (
+            <button
+              className="inline-flex items-center gap-1 rounded-full border bg-primary/10 px-2.5 py-0.5 text-xs text-primary transition-colors hover:bg-primary/20"
+              onClick={() => setHolderFilter("todos")}
+            >
+              Com colaborador inativo <X className="size-3" />
+            </button>
+          )}
+          {extraFilterCount > 1 && (
+            <button className="text-xs text-muted-foreground underline" onClick={clearFilters}>
+              Limpar filtros
+            </button>
+          )}
           {term && (
             <button
               className="inline-flex items-center gap-1 rounded-full border bg-primary/10 px-2.5 py-0.5 text-xs text-primary transition-colors hover:bg-primary/20"
@@ -485,7 +721,7 @@ function Ativos() {
               “{term}” <X className="size-3" />
             </button>
           )}
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto hidden items-center gap-2 md:flex">
             <SavedViews
               views={savedViews.views}
               current={currentFilters}
@@ -505,7 +741,7 @@ function Ativos() {
 
         {list.isError ? (
           <QueryError retry={list.refetch} />
-        ) : viewMode === "cards" ? (
+        ) : viewMode === "cards" || isMobile ? (
           <div className="mt-3">
             {!isLoading && filtered.length === 0 ? (
               <EmptyState
@@ -630,7 +866,7 @@ function Ativos() {
                             >
                               {`${a.brand ?? ""} ${a.model ?? ""}`.trim() || a.serial_number}
                             </p>
-                            <p className="text-xs text-muted-foreground">
+                            <p className="whitespace-nowrap text-xs text-muted-foreground">
                               {assetTypeLabel[a.asset_type]} · Série {a.serial_number}
                               {a.patrimony ? ` · Pat. ${a.patrimony}` : ""}
                             </p>
@@ -662,8 +898,8 @@ function Ativos() {
                         </TableCell>
                       )}
                       {columns.isVisible("checkin") && (
-                        <TableCell className="num text-xs text-muted-foreground">
-                          {a.intune_last_sync ? formatDate(a.intune_last_sync) : "—"}
+                        <TableCell className="num whitespace-nowrap text-xs">
+                          <CheckinCell value={a.intune_last_sync} inUse={a.status === "em_uso"} />
                         </TableCell>
                       )}
                       {columns.isVisible("ultima_localidade") && (
@@ -901,7 +1137,9 @@ function Ativos() {
               ] as const
             ).map(([key, label]) => (
               <div key={key} className="space-y-2">
-                <Label htmlFor={"qa-ativosindextsx-34176-" + encodeURIComponent(String(label))}>{label}</Label>
+                <Label htmlFor={"qa-ativosindextsx-34176-" + encodeURIComponent(String(label))}>
+                  {label}
+                </Label>
                 <Input
                   id={"qa-ativosindextsx-34176-" + encodeURIComponent(String(label))}
                   value={form[key]}

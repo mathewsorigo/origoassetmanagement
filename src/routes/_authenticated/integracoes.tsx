@@ -10,6 +10,7 @@ import {
   Laptop,
   PlugZap,
   Server,
+  ChevronRight,
   History as HistoryIcon,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
@@ -58,7 +59,7 @@ const meta: Record<
   { title: string; description: string; urlLabel: string; icon: typeof PlugZap; missing?: string[] }
 > = {
   hermes: {
-    title: "hermes-agent",
+    title: "hermes-agent (envio de termos)",
     description:
       "Executa todas as integrações externas. Com o endereço e a chave do agente, a plataforma envia termos e sincronizações por ele.",
     urlLabel: "Endereço do hermes-agent",
@@ -152,6 +153,49 @@ function Integracoes() {
     },
   });
 
+  const hermes = useQuery({
+    queryKey: ["integration-runs", "hermes-status"],
+    queryFn: async () => {
+      const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const [last, week, synced, lastSync] = await Promise.all([
+        supabase
+          .from("hermes_operations")
+          .select("created_at")
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from("hermes_operations")
+          .select("id", { count: "exact", head: true })
+          .gte("created_at", weekAgo),
+        supabase
+          .from("assets")
+          .select("id", { count: "exact", head: true })
+          .is("archived_at", null)
+          .not("intune_last_sync", "is", null),
+        supabase
+          .from("assets")
+          .select("intune_last_sync")
+          .not("intune_last_sync", "is", null)
+          .order("intune_last_sync", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+      for (const r of [last, week, synced, lastSync]) if (r.error) throw r.error;
+      return {
+        lastOperation: last.data?.created_at ?? null,
+        weekOperations: week.count ?? 0,
+        syncedAssets: synced.count ?? 0,
+        lastCheckin: lastSync.data?.intune_last_sync ?? null,
+      };
+    },
+  });
+  const receiving =
+    !!hermes.data?.lastOperation &&
+    Date.now() - new Date(hermes.data.lastOperation).getTime() < 24 * 60 * 60 * 1000;
+  const configured = (settings ?? []).filter((s) => s.base_url);
+  const unconfigured = (settings ?? []).filter((s) => !s.base_url);
+
   const lastByProvider = useMemo(() => {
     const map = new Map<string, Run>();
     for (const r of runs ?? []) if (!map.has(r.provider)) map.set(r.provider, r);
@@ -205,66 +249,126 @@ function Integracoes() {
     }
   }
 
+  function renderCard(s: NonNullable<typeof settings>[number]) {
+    const m = meta[s.provider] ?? {
+      title: s.provider,
+      description: "",
+      urlLabel: "Endereço do serviço",
+      icon: PlugZap,
+    };
+    const value = drafts[s.id] ?? s.base_url ?? "";
+    const last = lastByProvider.get(s.provider);
+    const state: IntegrationState = !s.base_url
+      ? "nao_configurada"
+      : !s.enabled
+        ? "desativada"
+        : last?.status === "erro"
+          ? "erro"
+          : "conectada";
+    return (
+      <IntegrationCard
+        key={s.id}
+        title={m.title}
+        description={m.description}
+        urlLabel={m.urlLabel}
+        icon={m.icon}
+        state={state}
+        enabled={s.enabled}
+        value={value}
+        lastSyncAt={s.last_sync_at ?? null}
+        lastMessage={last?.message ?? null}
+        lastItems={last?.payload?.items ?? null}
+        canEdit={canEdit}
+        busy={busy[s.provider] ?? null}
+        missing={state === "nao_configurada" ? m.missing : undefined}
+        onValueChange={(v) => setDrafts({ ...drafts, [s.id]: v })}
+        onSaveUrl={() => save.mutate({ id: s.id, provider: s.provider, base_url: value })}
+        onToggle={(checked) => save.mutate({ id: s.id, provider: s.provider, enabled: checked })}
+        onTest={() => handleAction(s.provider, "teste")}
+        onSync={() => handleAction(s.provider, "sync")}
+      />
+    );
+  }
+
   if (isError) return <QueryError retry={refetch} />;
   return (
     <div>
       <PageHeader
         breadcrumb="Central de integrações"
         title="Central de integrações"
-        description="Toda a execução externa passa pelo hermes-agent. Veja o estado de cada serviço, teste a conexão e acompanhe as execuções."
+        description="Os dados dos equipamentos chegam pelo hermes-agent. Veja quando ele atualizou o sistema pela última vez e o estado de cada serviço."
       />
 
-      {isLoading ? (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-72 w-full" />
-          ))}
-        </div>
-      ) : (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {(settings ?? []).map((s) => {
-            const m = meta[s.provider] ?? {
-              title: s.provider,
-              description: "",
-              urlLabel: "Endereço do serviço",
-              icon: PlugZap,
-            };
-            const value = drafts[s.id] ?? s.base_url ?? "";
-            const last = lastByProvider.get(s.provider);
-            const state: IntegrationState = !s.base_url
-              ? "nao_configurada"
-              : !s.enabled
-                ? "desativada"
-                : last?.status === "erro"
-                  ? "erro"
-                  : "conectada";
-            return (
-              <IntegrationCard
-                key={s.id}
-                title={m.title}
-                description={m.description}
-                urlLabel={m.urlLabel}
-                icon={m.icon}
-                state={state}
-                enabled={s.enabled}
-                value={value}
-                lastSyncAt={s.last_sync_at ?? null}
-                lastMessage={last?.message ?? null}
-                lastItems={last?.payload?.items ?? null}
-                canEdit={canEdit}
-                busy={busy[s.provider] ?? null}
-                missing={state === "nao_configurada" ? m.missing : undefined}
-                onValueChange={(v) => setDrafts({ ...drafts, [s.id]: v })}
-                onSaveUrl={() => save.mutate({ id: s.id, provider: s.provider, base_url: value })}
-                onToggle={(checked) =>
-                  save.mutate({ id: s.id, provider: s.provider, enabled: checked })
+      <Card className="mb-4">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex flex-wrap items-center gap-2">
+            <Server className="size-4 text-primary" /> hermes-agent
+            {hermes.data && (
+              <span
+                className={
+                  receiving
+                    ? "rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success"
+                    : "rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
                 }
-                onTest={() => handleAction(s.provider, "teste")}
-                onSync={() => handleAction(s.provider, "sync")}
-              />
-            );
-          })}
-        </div>
+              >
+                {receiving ? "Recebendo dados" : "Sem atualizações nas últimas 24 horas"}
+              </span>
+            )}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {hermes.isError ? (
+            <QueryError retry={hermes.refetch} />
+          ) : hermes.isLoading ? (
+            <Skeleton className="h-14 w-full" />
+          ) : (
+            <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {[
+                ["Última atualização recebida", formatDateTime(hermes.data?.lastOperation ?? null)],
+                [
+                  "Atualizações nos últimos 7 dias",
+                  (hermes.data?.weekOperations ?? 0).toLocaleString("pt-BR"),
+                ],
+                [
+                  "Equipamentos com check-in",
+                  (hermes.data?.syncedAssets ?? 0).toLocaleString("pt-BR"),
+                ],
+                ["Check-in mais recente", formatDateTime(hermes.data?.lastCheckin ?? null)],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-md border bg-muted/30 p-3">
+                  <dt className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                    {label}
+                  </dt>
+                  <dd className="num mt-1 text-sm font-medium">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </CardContent>
+      </Card>
+
+      {isLoading ? (
+        <Skeleton className="h-40 w-full" />
+      ) : (
+        <>
+          {configured.length > 0 && (
+            <div className="grid gap-3 lg:grid-cols-2">{configured.map(renderCard)}</div>
+          )}
+          {unconfigured.length > 0 && (
+            <details className="group mt-3 rounded-lg border bg-card">
+              <summary className="flex cursor-pointer list-none items-center gap-2 p-4 text-sm font-medium">
+                <ChevronRight className="size-4 transition-transform group-open:rotate-90" />
+                Serviços ainda não configurados ({unconfigured.length})
+                <span className="font-normal text-muted-foreground">
+                  — {unconfigured.map((s) => meta[s.provider]?.title ?? s.provider).join(", ")}
+                </span>
+              </summary>
+              <div className="grid gap-3 border-t p-4 lg:grid-cols-2">
+                {unconfigured.map(renderCard)}
+              </div>
+            </details>
+          )}
+        </>
       )}
 
       <Card className="mt-4">

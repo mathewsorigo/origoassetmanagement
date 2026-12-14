@@ -163,13 +163,13 @@ function Vinculos() {
         p_assigned_at: new Date(form.assigned_at + "T00:00:00").toISOString(),
         p_delivery_condition: form.delivery_condition,
         p_notes: form.notes,
-        p_template_id: template?.id ?? null,
+        p_template_id: (template?.id ?? null) as string,
         p_create_agreement: form.create_agreement,
         p_assignment_kind: form.assignment_kind,
         p_content: template ? renderAgreement(template.body, employee, asset, {
           deliveryDate: form.assigned_at,
           deliveryCondition: form.delivery_condition,
-        }) : null,
+        }) : (null as unknown as string),
         p_items: checklist,
         p_photos: photos,
       });

@@ -29,7 +29,10 @@ import {
   Plus,
   Tags,
   X,
+  Moon,
+  Sun,
 } from "lucide-react";
+import { useTheme } from "@/hooks/useTheme";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -72,6 +75,7 @@ const navItems = [
 
 function AuthenticatedLayout() {
   const { session, user, loading } = useSession();
+  const { theme, toggle: toggleTheme } = useTheme();
   const navigate = useNavigate();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -335,6 +339,19 @@ function AuthenticatedLayout() {
                     <ShieldCheck className="mr-2 size-4" /> Acessos
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    toggleTheme();
+                  }}
+                >
+                  {theme === "dark" ? (
+                    <Sun className="mr-2 size-4" />
+                  ) : (
+                    <Moon className="mr-2 size-4" />
+                  )}
+                  {theme === "dark" ? "Tema claro" : "Tema escuro"}
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={signOut}>
                   <LogOut className="mr-2 size-4" /> Sair

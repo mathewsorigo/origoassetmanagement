@@ -11,6 +11,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
+import type { ViewRows } from "@/lib/view-rows";
 import { supabase } from "@/integrations/supabase/client";
 import { assetStatusLabel, assetTypeLabel } from "@/lib/format";
 
@@ -56,8 +57,14 @@ export function GlobalSearch() {
       if (assets.error) throw assets.error;
       if (employees.error) throw employees.error;
       return {
-        assets: assets.data ?? [],
-        employees: employees.data ?? [],
+        assets: (assets.data ?? []) as Pick<
+          ViewRows["assets_list"],
+          "id" | "brand" | "model" | "serial_number" | "patrimony" | "asset_type" | "status"
+        >[],
+        employees: (employees.data ?? []) as Pick<
+          ViewRows["employees_list"],
+          "id" | "full_name" | "email" | "department"
+        >[],
       };
     },
   });

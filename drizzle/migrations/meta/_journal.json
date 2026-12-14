@@ -113,6 +113,20 @@
       "when": 1790363600591,
       "tag": "0015_assignment_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797273965357,
+      "tag": "0016_security_hardening_and_dashboard_summary",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797274124285,
+      "tag": "0017_assets_list_alert_columns",
+      "breakpoints": true
     }
   ]
 }

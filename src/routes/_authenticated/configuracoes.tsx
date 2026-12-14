@@ -152,34 +152,8 @@ function MinhaConta() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  async function changePassword(e: React.FormEvent) {
-    e.preventDefault();
-    if (next.length < 8) {
-      toast.error("A nova senha precisa ter pelo menos 8 caracteres.");
-      return;
-    }
-    if (next !== confirm) {
-      toast.error("As senhas não são iguais.");
-      return;
-    }
-    setBusy(true);
-    const { error } = await supabase.auth.updateUser({
-      password: next,
-      current_password: current,
-    });
-    setBusy(false);
-    if (error) {
-      toast.error("Não foi possível trocar a senha", { description: error.message });
-      return;
-    }
-    setCurrent("");
-    setNext("");
-    setConfirm("");
-    toast.success("Senha atualizada.");
-  }
-
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="max-w-2xl">
       <Card>
         <CardHeader>
           <CardTitle className="font-display text-base">Meus dados</CardTitle>
@@ -233,56 +207,6 @@ function MinhaConta() {
             {save.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
             Salvar dados
           </Button>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="font-display text-base">Trocar senha</CardTitle>
-          <CardDescription>Informe a senha atual para confirmar a alteração.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form className="space-y-3" onSubmit={changePassword}>
-            <div className="space-y-2">
-              <Label htmlFor="atual">Senha atual</Label>
-              <Input
-                id="atual"
-                type="password"
-                autoComplete="current-password"
-                value={current}
-                onChange={(e) => setCurrent(e.target.value)}
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="nova">Nova senha</Label>
-              <Input
-                id="nova"
-                type="password"
-                minLength={8}
-                autoComplete="new-password"
-                value={next}
-                onChange={(e) => setNext(e.target.value)}
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="nova2">Repetir a nova senha</Label>
-              <Input
-                id="nova2"
-                type="password"
-                minLength={8}
-                autoComplete="new-password"
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-                required
-              />
-            </div>
-            <Button type="submit" disabled={busy}>
-              {busy && <Loader2 className="mr-2 size-4 animate-spin" />}
-              Salvar nova senha
-            </Button>
-          </form>
         </CardContent>
       </Card>
     </div>

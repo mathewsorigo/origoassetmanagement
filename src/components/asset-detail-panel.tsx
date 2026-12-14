@@ -419,13 +419,13 @@ export function AssetDetailPanel({
         p_assigned_at: new Date(assignForm.assigned_at + "T00:00:00").toISOString(),
         p_delivery_condition: assignForm.delivery_condition,
         p_notes: "",
-        p_template_id: template?.id ?? null,
+        p_template_id: (template?.id ?? null) as string,
         p_create_agreement: assignForm.create_agreement,
         p_assignment_kind: assignForm.assignment_kind,
         p_content: template ? renderAgreement(template.body, employee, asset, {
           deliveryDate: assignForm.assigned_at,
           deliveryCondition: assignForm.delivery_condition,
-        }) : null,
+        }) : (null as unknown as string),
         p_items: deliveryChecks,
         p_photos: uploaded,
       });
@@ -515,7 +515,7 @@ export function AssetDetailPanel({
       >
         <SheetContent
           side="right"
-          className="w-full gap-0 bg-white p-0 sm:max-w-[880px]"
+          className="w-full gap-0 bg-white p-0 dark:bg-card sm:max-w-[880px]"
           onOpenAutoFocus={(e) => e.preventDefault()}
         >
           <div className="flex h-full flex-col">
@@ -537,7 +537,7 @@ export function AssetDetailPanel({
             )}
             <div className="grid min-h-0 flex-1 md:grid-cols-[292px_1fr]">
               {/* Coluna lateral */}
-              <aside className="overflow-y-auto border-b bg-white px-5 py-6 md:border-b-0 md:border-r">
+              <aside className="overflow-y-auto border-b bg-white px-5 py-6 dark:bg-card md:border-b-0 md:border-r">
                 <div className="flex flex-col items-center text-center">
                   <AssetIcon
                     type={asset?.asset_type ?? "outro"}

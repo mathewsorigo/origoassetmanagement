@@ -31,6 +31,7 @@ import { assetStatusLabel, assetTypeLabel, formatDate } from "@/lib/format";
 import { exportToCsv } from "@/lib/export";
 import { cn } from "@/lib/utils";
 import { SortableHead, TablePagination } from "@/components/data-table-ui";
+import { MobileCard, MobileList } from "@/components/mobile-list";
 import { useTableState } from "@/hooks/useTableState";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -319,6 +320,41 @@ function Contratos() {
     onError: (error: Error) => toast.error(error.message),
   });
 
+  function rowActions(g: ContractGroup) {
+    return (
+      <>
+        <Button variant="ghost" size="sm" onClick={() => setOpenContract(g)}>
+          Ver itens
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => exportContract(g)}>
+          <Download className="mr-1 size-4" /> Devolução
+        </Button>
+        {canEdit && g.key !== "sem-contrato" && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Editar contrato"
+              onClick={() => startContract(g)}
+            >
+              <Pencil className="size-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Remover contrato"
+              onClick={() => setDeleteContract(g)}
+            >
+              <Trash2 className="size-4 text-destructive" />
+            </Button>
+          </>
+        )}
+      </>
+    );
+  }
+  const contractCount = groups.filter((g) => g.key !== "sem-contrato").length;
+  const withoutContract = groups.find((g) => g.key === "sem-contrato")?.total ?? 0;
+
   return (
     <div>
       {isError && <QueryError retry={refetch} />}
@@ -361,115 +397,143 @@ function Contratos() {
         ))}
       </div>
 
-      <p className="mb-3 text-sm text-muted-foreground">
-        {groups.filter((g) => g.key !== "sem-contrato").length} contratos cadastrados ·{" "}
-        {groups.find((g) => g.key === "sem-contrato")?.total ?? 0} equipamentos sem contrato. Campos
-        com valores diferentes ficam vazios na edição e são preservados até você alterá-los.
-      </p>
-      <Card className="overflow-x-auto p-4">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              {(
-                [
-                  ["contrato", "Contrato"],
-                  ["fornecedor", "Fornecedor"],
-                  ["equipamentos", "Equipamentos"],
-                  ["inicio", "Início"],
-                  ["fim", "Fim"],
-                  ["dias", "Dias restantes"],
-                  ["situacao", "Situação"],
-                ] as const
-              ).map(([columnKey, label]) => (
-                <SortableHead
-                  key={columnKey}
-                  columnKey={columnKey}
-                  label={label}
-                  sortKey={table.sortKey}
-                  sortDir={table.sortDir}
-                  onToggle={table.toggleSort}
-                />
+      {!isLoading && !isError && contractCount === 0 ? (
+        <Card className="mb-4 flex flex-col items-start gap-3 border-dashed p-5 sm:flex-row sm:items-center">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-primary/30 bg-primary/5 text-primary">
+            <FileText className="size-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="font-display text-sm font-semibold">Nenhum contrato cadastrado ainda</p>
+            <p className="text-sm text-muted-foreground">
+              {withoutContract.toLocaleString("pt-BR")} equipamentos estão sem contrato. Crie um
+              contrato, escolha os equipamentos e informe o prazo para acompanhar os vencimentos.
+            </p>
+          </div>
+          {canEdit && (
+            <Button onClick={() => startContract()}>
+              <Plus className="mr-2 size-4" /> Criar o primeiro contrato
+            </Button>
+          )}
+        </Card>
+      ) : (
+        <p className="mb-3 text-sm text-muted-foreground">
+          {contractCount} {contractCount === 1 ? "contrato cadastrado" : "contratos cadastrados"} ·{" "}
+          {withoutContract.toLocaleString("pt-BR")} equipamentos sem contrato.
+        </p>
+      )}
+      <Card className="p-4">
+        <MobileList
+          loading={isLoading}
+          empty={
+            table.total === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                Nenhuma locação encontrada para este filtro.
+              </p>
+            ) : null
+          }
+        >
+          {table.pageRows.map((g) => (
+            <MobileCard
+              key={g.key}
+              title={g.contract}
+              subtitle={g.supplier}
+              badge={<StatusBadge value={g.situacao} />}
+              meta={[
+                { label: "Equipamentos", value: `${g.total} (${g.emUso} em uso)` },
+                {
+                  label: "Dias restantes",
+                  value:
+                    g.daysLeft === null
+                      ? "—"
+                      : g.daysLeft < 0
+                        ? `${Math.abs(g.daysLeft)} em atraso`
+                        : g.daysLeft,
+                },
+                { label: "Início", value: formatDate(g.leaseStart) },
+                { label: "Fim", value: formatDate(g.leaseEnd) },
+              ]}
+              actions={rowActions(g)}
+            />
+          ))}
+        </MobileList>
+        <div className="hidden overflow-x-auto md:block">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {(
+                  [
+                    ["contrato", "Contrato"],
+                    ["fornecedor", "Fornecedor"],
+                    ["equipamentos", "Equipamentos"],
+                    ["inicio", "Início"],
+                    ["fim", "Fim"],
+                    ["dias", "Dias restantes"],
+                    ["situacao", "Situação"],
+                  ] as const
+                ).map(([columnKey, label]) => (
+                  <SortableHead
+                    key={columnKey}
+                    columnKey={columnKey}
+                    label={label}
+                    sortKey={table.sortKey}
+                    sortDir={table.sortDir}
+                    onToggle={table.toggleSort}
+                  />
+                ))}
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {isLoading && (
+                <TableRow>
+                  <TableCell colSpan={8}>
+                    <Skeleton className="h-8 w-full" />
+                  </TableCell>
+                </TableRow>
+              )}
+              {!isLoading && table.total === 0 && (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center text-muted-foreground">
+                    Nenhuma locação encontrada para este filtro.
+                  </TableCell>
+                </TableRow>
+              )}
+              {table.pageRows.map((g) => (
+                <TableRow key={g.key}>
+                  <TableCell className="text-sm">
+                    <button
+                      onClick={() => setOpenContract(g)}
+                      className="flex items-center gap-2 font-medium hover:text-primary hover:underline"
+                    >
+                      <FileText className="size-4 text-muted-foreground" />
+                      {g.contract}
+                    </button>
+                  </TableCell>
+                  <TableCell className="text-sm">{g.supplier}</TableCell>
+                  <TableCell className="text-sm tabular-nums">
+                    {g.total}
+                    <span className="ml-1 text-xs text-muted-foreground">({g.emUso} em uso)</span>
+                  </TableCell>
+                  <TableCell className="text-sm">{formatDate(g.leaseStart)}</TableCell>
+                  <TableCell className="text-sm">{formatDate(g.leaseEnd)}</TableCell>
+                  <TableCell className="text-sm tabular-nums">
+                    {g.daysLeft === null
+                      ? "—"
+                      : g.daysLeft < 0
+                        ? `${Math.abs(g.daysLeft)} em atraso`
+                        : g.daysLeft}
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge value={g.situacao} />
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex justify-end gap-1">{rowActions(g)}</div>
+                  </TableCell>
+                </TableRow>
               ))}
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading && (
-              <TableRow>
-                <TableCell colSpan={8}>
-                  <Skeleton className="h-8 w-full" />
-                </TableCell>
-              </TableRow>
-            )}
-            {!isLoading && table.total === 0 && (
-              <TableRow>
-                <TableCell colSpan={8} className="text-center text-muted-foreground">
-                  Nenhuma locação encontrada para este filtro.
-                </TableCell>
-              </TableRow>
-            )}
-            {table.pageRows.map((g) => (
-              <TableRow key={g.key}>
-                <TableCell className="text-sm">
-                  <button
-                    onClick={() => setOpenContract(g)}
-                    className="flex items-center gap-2 font-medium hover:text-primary hover:underline"
-                  >
-                    <FileText className="size-4 text-muted-foreground" />
-                    {g.contract}
-                  </button>
-                </TableCell>
-                <TableCell className="text-sm">{g.supplier}</TableCell>
-                <TableCell className="text-sm tabular-nums">
-                  {g.total}
-                  <span className="ml-1 text-xs text-muted-foreground">({g.emUso} em uso)</span>
-                </TableCell>
-                <TableCell className="text-sm">{formatDate(g.leaseStart)}</TableCell>
-                <TableCell className="text-sm">{formatDate(g.leaseEnd)}</TableCell>
-                <TableCell className="text-sm tabular-nums">
-                  {g.daysLeft === null
-                    ? "—"
-                    : g.daysLeft < 0
-                      ? `${Math.abs(g.daysLeft)} em atraso`
-                      : g.daysLeft}
-                </TableCell>
-                <TableCell>
-                  <StatusBadge value={g.situacao} />
-                </TableCell>
-                <TableCell>
-                  <div className="flex justify-end gap-1">
-                    <Button variant="ghost" size="sm" onClick={() => setOpenContract(g)}>
-                      Ver itens
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={() => exportContract(g)}>
-                      <Download className="mr-1 size-4" /> Devolução
-                    </Button>
-                    {canEdit && g.key !== "sem-contrato" && (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label="Editar contrato"
-                          onClick={() => startContract(g)}
-                        >
-                          <Pencil className="size-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label="Remover contrato"
-                          onClick={() => setDeleteContract(g)}
-                        >
-                          <Trash2 className="size-4 text-destructive" />
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableBody>
+          </Table>
+        </div>
         <TablePagination
           className="-mx-4 mt-3 px-4"
           noun="grupos"

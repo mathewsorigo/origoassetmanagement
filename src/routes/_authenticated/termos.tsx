@@ -6,7 +6,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
-import { Send, Upload, Eye, Loader2, BellRing } from "lucide-react";
+import { Send, Upload, Eye, Loader2, BellRing, Search } from "lucide-react";
+import { MobileCard, MobileList } from "@/components/mobile-list";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
@@ -209,6 +210,51 @@ function Termos() {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  function rowActions(a: (typeof table.pageRows)[number]) {
+    return (
+      <>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setPreview({ id: a.id, content: a.content })}
+        >
+          <Eye className="mr-1 size-4" /> Ver
+        </Button>
+        {a.signed_document_path && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              openDocument(a.signed_document_path!).catch((e: Error) => toast.error(e.message))
+            }
+          >
+            Assinado
+          </Button>
+        )}
+        {canEdit && a.status !== "assinado" && (
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => send.mutate(a.id)}
+              disabled={send.isPending}
+            >
+              {send.isPending ? (
+                <Loader2 className="mr-1 size-4 animate-spin" />
+              ) : (
+                <Send className="mr-1 size-4" />
+              )}
+              Enviar
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setUploadTarget(a.id)}>
+              <Upload className="mr-1 size-4" /> Anexar
+            </Button>
+          </>
+        )}
+      </>
+    );
+  }
+
   if (list.isError || stats.isError)
     return (
       <QueryError
@@ -220,12 +266,6 @@ function Termos() {
     );
   return (
     <div>
-      <Input
-        aria-label="Buscar termos"
-        placeholder="Buscar por colaborador ou série"
-        value={term}
-        onChange={(e) => setTerm(e.target.value)}
-      />
       <PageHeader
         breadcrumb="Termos de uso"
         title="Termos de uso"
@@ -287,121 +327,124 @@ function Termos() {
             </Button>
           </div>
         ))}
-      <Card className="overflow-x-auto p-4">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              {(
-                [
-                  ["colaborador", "Colaborador"],
-                  ["equipamento", "Equipamento"],
-                  ["envio", "Envio"],
-                  ["assinatura", "Assinatura"],
-                  ["situacao", "Situação"],
-                ] as const
-              ).map(([columnKey, label]) => (
-                <SortableHead
-                  key={columnKey}
-                  columnKey={columnKey}
-                  label={label}
-                  sortKey={table.sortKey}
-                  sortDir={table.sortDir}
-                  onToggle={table.toggleSort}
-                />
-              ))}
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading && (
+      <Card className="p-4">
+        <div className="relative mb-3 max-w-md">
+          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            aria-label="Buscar termos"
+            className="pl-9"
+            placeholder="Buscar por colaborador ou série…"
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+          />
+        </div>
+        <div className="hidden overflow-x-auto md:block">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground">
-                  Carregando…
-                </TableCell>
+                {(
+                  [
+                    ["colaborador", "Colaborador"],
+                    ["equipamento", "Equipamento"],
+                    ["envio", "Envio"],
+                    ["assinatura", "Assinatura"],
+                    ["situacao", "Situação"],
+                  ] as const
+                ).map(([columnKey, label]) => (
+                  <SortableHead
+                    key={columnKey}
+                    columnKey={columnKey}
+                    label={label}
+                    sortKey={table.sortKey}
+                    sortDir={table.sortDir}
+                    onToggle={table.toggleSort}
+                  />
+                ))}
+                <TableHead />
               </TableRow>
-            )}
-            {!isLoading && !list.isError && table.total === 0 && (
-              <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground">
-                  Nenhum termo gerado. Crie um vínculo em Vínculos.
-                </TableCell>
-              </TableRow>
-            )}
-            {table.pageRows.map((a) => {
-              const employee = a.employee as { full_name: string; email: string } | null;
-              const asset = a.asset as {
-                serial_number: string;
-                brand: string | null;
-                model: string | null;
-              } | null;
-              return (
-                <TableRow key={a.id}>
-                  <TableCell className="text-sm">
-                    <p className="font-medium">{employee?.full_name}</p>
-                    <p className="text-xs text-muted-foreground">{employee?.email}</p>
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {asset?.brand} {asset?.model}
-                    <p className="text-xs text-muted-foreground">{asset?.serial_number}</p>
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {formatDateTime(a.sent_at)}
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {formatDateTime(a.signed_at)}
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge value={a.status} />
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setPreview({ id: a.id, content: a.content })}
-                      >
-                        <Eye className="mr-1 size-4" /> Ver
-                      </Button>
-                      {a.signed_document_path && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            openDocument(a.signed_document_path!).catch((e: Error) =>
-                              toast.error(e.message),
-                            )
-                          }
-                        >
-                          Assinado
-                        </Button>
-                      )}
-                      {canEdit && a.status !== "assinado" && (
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => send.mutate(a.id)}
-                            disabled={send.isPending}
-                          >
-                            {send.isPending ? (
-                              <Loader2 className="mr-1 size-4 animate-spin" />
-                            ) : (
-                              <Send className="mr-1 size-4" />
-                            )}
-                            Enviar
-                          </Button>
-                          <Button variant="ghost" size="sm" onClick={() => setUploadTarget(a.id)}>
-                            <Upload className="mr-1 size-4" /> Anexar
-                          </Button>
-                        </>
-                      )}
-                    </div>
+            </TableHeader>
+            <TableBody>
+              {isLoading && (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center text-muted-foreground">
+                    Carregando…
                   </TableCell>
                 </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+              )}
+              {!isLoading && !list.isError && table.total === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center text-muted-foreground">
+                    Nenhum termo gerado. Crie um vínculo em Vínculos.
+                  </TableCell>
+                </TableRow>
+              )}
+              {table.pageRows.map((a) => {
+                const employee = a.employee as { full_name: string; email: string } | null;
+                const asset = a.asset as {
+                  serial_number: string;
+                  brand: string | null;
+                  model: string | null;
+                } | null;
+                return (
+                  <TableRow key={a.id}>
+                    <TableCell className="text-sm">
+                      <p className="font-medium">{employee?.full_name}</p>
+                      <p className="text-xs text-muted-foreground">{employee?.email}</p>
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      {asset?.brand} {asset?.model}
+                      <p className="text-xs text-muted-foreground">{asset?.serial_number}</p>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {formatDateTime(a.sent_at)}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {formatDateTime(a.signed_at)}
+                    </TableCell>
+                    <TableCell>
+                      <StatusBadge value={a.status} />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap justify-end gap-1">{rowActions(a)}</div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+        <MobileList
+          loading={isLoading}
+          empty={
+            !list.isError && table.total === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                Nenhum termo gerado. Crie um vínculo em Vínculos.
+              </p>
+            ) : null
+          }
+        >
+          {table.pageRows.map((a) => {
+            const employee = a.employee as { full_name: string; email: string } | null;
+            const asset = a.asset as {
+              serial_number: string;
+              brand: string | null;
+              model: string | null;
+            } | null;
+            return (
+              <MobileCard
+                key={a.id}
+                title={employee?.full_name ?? "—"}
+                subtitle={`${asset?.brand ?? ""} ${asset?.model ?? ""} · ${asset?.serial_number ?? ""}`}
+                badge={<StatusBadge value={a.status} />}
+                meta={[
+                  { label: "Envio", value: formatDateTime(a.sent_at) },
+                  { label: "Assinatura", value: formatDateTime(a.signed_at) },
+                ]}
+                actions={rowActions(a)}
+              />
+            );
+          })}
+        </MobileList>
         <TablePagination
           className="-mx-4 mt-3 px-4"
           noun="termos"

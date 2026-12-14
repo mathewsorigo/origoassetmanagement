@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import type { Database } from "@/integrations/supabase/types";
+import type { ViewRows } from "@/lib/view-rows";
 import { PAGE_SIZE_OPTIONS, type SortDir } from "./useTableState";
 
 type View =
@@ -11,7 +11,7 @@ type View =
   | "agreements_list"
   | "inventory_sessions_list"
   | "audit_list";
-type Row<V extends View> = Database["public"]["Views"][V]["Row"];
+type Row<V extends View> = ViewRows[V];
 type Options<V extends View> = {
   view: V;
   key: string;
@@ -23,6 +23,10 @@ type Options<V extends View> = {
   archived?: boolean;
   textFilters?: Record<string, string>;
   ranges?: Record<string, { gte?: string; lte?: string }>;
+  /** Extra conditions as [column, PostgREST operator, value], e.g. ["status", "neq", "ativo"]. */
+  where?: Array<[string, string, string]>;
+  /** PostgREST `or` expression, e.g. "a.is.null,a.lt.2026-01-01". */
+  or?: string;
 };
 
 export function useRemoteList<V extends View>(options: Options<V>) {
@@ -49,6 +53,8 @@ export function useRemoteList<V extends View>(options: Options<V>) {
     pageSize,
     options.ranges,
     options.textFilters,
+    options.where,
+    options.or,
   ]);
   const [position, setPosition] = useState({ signature, page: 1 });
   const page = position.signature === signature ? position.page : 1;
@@ -73,6 +79,9 @@ export function useRemoteList<V extends View>(options: Options<V>) {
       if (value.trim())
         query = query.ilike(column, "%" + value.replace(/[\\%_]/g, (c) => "\\" + c) + "%");
     }
+    for (const [column, operator, value] of options.where ?? [])
+      query = query.filter(column, operator, value);
+    if (options.or) query = query.or(options.or);
     const normalized = search
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")

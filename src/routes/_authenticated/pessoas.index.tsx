@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { MobileCard, MobileList } from "@/components/mobile-list";
 import { Plus, Search, UserSearch, Download, FileSpreadsheet, Trash2 } from "lucide-react";
 import { SortableHead, TablePagination } from "@/components/data-table-ui";
 import { useRemoteList } from "@/hooks/useRemoteList";
@@ -66,8 +67,23 @@ import { logAudit } from "@/lib/audit";
 import { exportToExcel } from "@/lib/excel";
 
 export const Route = createFileRoute("/_authenticated/pessoas/")({
-  validateSearch: (search: Record<string, unknown>): { busca?: string | undefined } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    busca?: string | undefined;
+    situacao?: string | undefined;
+    filtro?: "sem_area" | "devolucao_pendente" | undefined;
+  } => ({
     busca: typeof search["busca"] === "string" ? search["busca"] : undefined,
+    situacao:
+      typeof search["situacao"] === "string" &&
+      Object.hasOwn(employeeStatusLabel, search["situacao"])
+        ? search["situacao"]
+        : undefined,
+    filtro:
+      search["filtro"] === "sem_area" || search["filtro"] === "devolucao_pendente"
+        ? search["filtro"]
+        : undefined,
   }),
   head: () => ({
     meta: [
@@ -95,12 +111,35 @@ const emptyForm = {
   status: "ativo",
 };
 
+function PendingReturn() {
+  return (
+    <span className="inline-flex items-center rounded-full border border-destructive/20 bg-destructive/8 px-2 py-0.5 text-[11px] font-medium text-destructive">
+      Devolução pendente
+    </span>
+  );
+}
+
 function Pessoas() {
   const queryClient = useQueryClient();
   const { user } = useSession();
   const { data: roles } = useRoles(user);
   const canEdit = isOperator(roles);
-  const { busca } = Route.useSearch();
+  const { busca, situacao, filtro } = Route.useSearch();
+  const [statusFilter, setStatusFilter] = useState(situacao ?? "todos");
+  useEffect(() => setStatusFilter(situacao ?? "todos"), [situacao]);
+  const [quickFilter, setQuickFilter] = useState<string>(filtro ?? "todos");
+  useEffect(() => setQuickFilter(filtro ?? "todos"), [filtro]);
+  const conditions = useMemo(() => {
+    if (quickFilter === "sem_area") return { or: "department.is.null,department.eq." };
+    if (quickFilter === "devolucao_pendente")
+      return {
+        where: [
+          ["status", "neq", "ativo"],
+          ["active_count", "gt", "0"],
+        ] as Array<[string, string, string]>,
+      };
+    return {};
+  }, [quickFilter]);
   const [term, setTerm] = useState(busca ?? "");
   useEffect(() => setTerm(busca ?? ""), [busca]);
   const [archived, setArchived] = useState(false);
@@ -121,6 +160,8 @@ function Pessoas() {
     key: "employees",
     term,
     archived,
+    filters: { status: statusFilter === "todos" ? "" : statusFilter },
+    ...conditions,
     defaultSort: "colaborador",
     columns: {
       colaborador: "full_name",
@@ -294,21 +335,92 @@ function Pessoas() {
           arquivados
         </label>
         {list.isError && <QueryError retry={list.refetch} />}
-        <div className="relative max-w-md">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            className="pl-9"
-            placeholder="Buscar por nome, e-mail, área…"
-            value={term}
-            onChange={(e) => setTerm(e.target.value)}
-          />
+        <div className="flex flex-wrap gap-2 md:gap-3">
+          <div className="relative min-w-56 flex-1 md:max-w-md">
+            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              className="pl-9"
+              placeholder="Buscar por nome, e-mail, área…"
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+            />
+          </div>
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger
+              className="w-[calc(50%-0.25rem)] md:w-44"
+              aria-label="Filtrar por situação"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todos">Todas as situações</SelectItem>
+              {Object.entries(employeeStatusLabel).map(([v, l]) => (
+                <SelectItem key={v} value={v}>
+                  {l}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={quickFilter} onValueChange={setQuickFilter}>
+            <SelectTrigger
+              className="w-[calc(50%-0.25rem)] md:w-56"
+              aria-label="Filtrar por pendência"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todos">Todos os cadastros</SelectItem>
+              <SelectItem value="sem_area">Sem área preenchida</SelectItem>
+              <SelectItem value="devolucao_pendente">Inativos com equipamento</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         <div className="mt-3 text-xs text-muted-foreground">
           {table.total} {table.total === 1 ? "colaborador" : "colaboradores"}
         </div>
 
-        <div className="mt-3 overflow-x-auto">
+        <MobileList
+          loading={isLoading}
+          empty={
+            !list.isError && filtered.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                Nenhum colaborador encontrado. Ajuste a busca ou os filtros.
+              </p>
+            ) : null
+          }
+        >
+          {pageRows.map((e) => {
+            const assets = activeAssets(e);
+            return (
+              <MobileCard
+                key={e.id}
+                onClick={() => setSelectedId(e.id)}
+                selected={selectedId === e.id}
+                title={e.full_name}
+                subtitle={e.email}
+                badge={<StatusBadge value={e.status} />}
+                meta={[
+                  { label: "Área", value: e.department ?? "—" },
+                  { label: "Unidade", value: e.unit ?? "—" },
+                  {
+                    label: "Equipamentos",
+                    value:
+                      assets.length === 0
+                        ? "—"
+                        : assets
+                            .map((a) => `${a.asset?.model ?? ""} · ${a.asset?.serial_number ?? ""}`)
+                            .join(", "),
+                  },
+                  ...(e.status !== "ativo" && assets.length > 0
+                    ? [{ label: "Atenção", value: <PendingReturn /> }]
+                    : []),
+                ]}
+              />
+            );
+          })}
+        </MobileList>
+        <div className="mt-3 hidden overflow-x-auto md:block">
           <Table>
             <TableHeader>
               <TableRow>
@@ -414,7 +526,10 @@ function Pessoas() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <StatusBadge value={e.status} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge value={e.status} />
+                        {e.status !== "ativo" && activeAssets(e).length > 0 && <PendingReturn />}
+                      </div>
                     </TableCell>
                     <TableCell className="text-right" onClick={(ev) => ev.stopPropagation()}>
                       {canEdit && (
@@ -564,7 +679,9 @@ function Pessoas() {
               ] as const
             ).map(([key, label]) => (
               <div key={key} className="space-y-2">
-                <Label htmlFor={"qa-pessoasindextsx-20143-" + encodeURIComponent(String(label))}>{label}</Label>
+                <Label htmlFor={"qa-pessoasindextsx-20143-" + encodeURIComponent(String(label))}>
+                  {label}
+                </Label>
                 <Input
                   id={"qa-pessoasindextsx-20143-" + encodeURIComponent(String(label))}
                   value={form[key]}

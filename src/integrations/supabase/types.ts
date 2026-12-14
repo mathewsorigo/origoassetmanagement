@@ -1321,7 +1321,9 @@ export type Database = {
           condition: string | null
           contract_number: string | null
           created_at: string | null
+          effective_location: string | null
           holder_name: string | null
+          holder_status: string | null
           id: string | null
           imei: string | null
           intune_device_id: string | null
@@ -1566,6 +1568,7 @@ export type Database = {
         }
         Returns: string
       }
+      dashboard_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       finalize_access_invite: {
         Args: {
           p_email: string
